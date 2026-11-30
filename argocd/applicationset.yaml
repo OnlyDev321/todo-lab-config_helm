@@ -23,7 +23,7 @@ spec:
     spec:
       project: todo
       source:
-        repoURL: https://github.com/cstpeace0191/todo-app-fastapi-config.git
+        repoURL: https://github.com/cstpeace0191/todo-lab-config.git
         targetRevision: main
         path: "overlays/{{.env}}"
       destination:

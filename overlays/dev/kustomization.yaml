@@ -8,5 +8,5 @@ labels:
       app.kubernetes.io/environment: dev
     includeSelectors: false
 images:
-  - name: ghcr.io/cstpeace0191/todo-app-fastapi
+  - name: ghcr.io/cstpeace0191/todo-lab
     newTag: main   # 첫 승격 PR 이 커밋 SHA 로 교체

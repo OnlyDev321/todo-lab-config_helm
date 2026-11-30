@@ -1,11 +1,11 @@
-# todo-app-fastapi-config
+# todo-lab-config
 
 [getting-started-todo-app-fastapi-claude](https://github.com/cstpeace0191/getting-started-todo-app-fastapi-claude) 의 **Config 저장소**입니다 (보충자료 Lab 4).
 클러스터가 따라야 할 상태(Kubernetes 매니페스트)만 담고, 앱 소스 코드는 담지 않습니다.
 Argo CD 가 이 저장소를 Pull 해서 클러스터에 동기화합니다.
 
 ```
-todo-app-fastapi-config/
+todo-lab-config/
 ├── base/                        # 공통 Deployment(todo-app :3000) · Service(ClusterIP :80 → 3000)
 ├── overlays/
 │   ├── dev/kustomization.yaml   # todo-dev  · 자동 Sync
@@ -20,7 +20,7 @@ todo-app-fastapi-config/
 
 | 단계 | 누가 | 무엇을 |
 |---|---|---|
-| dev | App 저장소 `build-and-promote.yml` (main CI 성공 후 자동) | 새 이미지 `ghcr.io/cstpeace0191/todo-app-fastapi:<SHA>` → `overlays/dev` newTag PR |
+| dev | App 저장소 `build-and-promote.yml` (main CI 성공 후 자동) | 새 이미지 `ghcr.io/cstpeace0191/todo-lab:<SHA>` → `overlays/dev` newTag PR |
 | stg · prod | 사람이 수동 실행 (`target_env`, `image_tag`) | 검증된 SHA 로 `overlays/stg` · `overlays/prod` PR |
 | 반영 | Argo CD | dev · stg 는 자동 Sync, prod 는 `argocd app sync todo-prod` |
 | 롤백 | 사람 | 승격 PR 의 머지 커밋을 `git revert` |

@@ -6,7 +6,7 @@ metadata:
 spec:
   description: getting-started-todo-app-fastapi-claude (dev · stg · prod)
   sourceRepos:
-    - https://github.com/cstpeace0191/todo-app-fastapi-config.git
+    - https://github.com/cstpeace0191/todo-lab-config.git
   destinations:
     - server: https://kubernetes.default.svc
       namespace: todo-*

@@ -25,7 +25,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: app
-          image: ghcr.io/cstpeace0191/todo-app-fastapi:main   # 태그는 overlays/<env> 의 newTag 로 덮어씀
+          image: ghcr.io/cstpeace0191/todo-lab:main   # 태그는 overlays/<env> 의 newTag 로 덮어씀
           ports:
             - name: http
               containerPort: 3000
