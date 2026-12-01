@@ -6,28 +6,35 @@ Argo CD 가 이 저장소를 Pull 해서 클러스터에 동기화합니다.
 
 ```
 todo-lab-config/
-├── base/                        # 공통 Deployment(todo-app :3000) · Service(ClusterIP :80 → 3000)
-├── overlays/
-│   ├── dev/kustomization.yaml   # todo-dev  · 자동 Sync
-│   ├── stg/kustomization.yaml   # todo-stg  · 자동 Sync
-│   └── prod/kustomization.yaml  # todo-prod · LoadBalancer · 메모리 512Mi · 수동 Sync
+├── charts/todo-app/             # Helm 차트 — 세 환경 공통 Deployment(todo-app :3000) · Service(ClusterIP :80 → 3000)
+│   ├── Chart.yaml
+│   ├── values.yaml              # 공통 기본값 (Kustomize 의 base/ 에 해당)
+│   └── templates/               # _helpers.tpl · deployment.yaml · service.yaml
+├── envs/
+│   ├── dev/values.yaml          # todo-dev  · 자동 Sync
+│   ├── stg/values.yaml          # todo-stg  · 자동 Sync
+│   └── prod/values.yaml         # todo-prod · LoadBalancer · 메모리 512Mi · 수동 Sync
 ├── argocd/
 │   ├── project.yaml             # AppProject todo — 허용 저장소 · todo-* 네임스페이스 · prod Sync Window
-│   ├── applicationset.yaml      # todo-dev · todo-stg · todo-prod 생성 (prod 는 automated 없음)
+│   ├── applicationset.yaml      # todo-dev · todo-stg · todo-prod 생성 (차트 + envs/<env>/values.yaml, prod 는 automated 없음)
 │   ├── root-app.yaml            # (선택) App of Apps
 │   └── notifications-cm.yaml    # (선택) Sync 실패 → GitHub repository_dispatch
-└── .github/workflows/validate.yml   # PR 마다 kustomize build → kubeconform · kube-linter
+└── .github/workflows/validate.yml   # PR 마다 helm lint · helm template → kubeconform · kube-linter
 ```
 
 | 단계 | 누가 | 무엇을 |
 |---|---|---|
-| dev | App 저장소 `ci-build-promote-publish.yml` (main push → 검사 · 빌드 · publish 성공 후 자동) | 새 이미지 `ghcr.io/cstpeace0191/todo-lab:<SHA>` → `overlays/dev` newTag PR |
-| stg · prod | 사람이 수동 실행 (`target_env`, `image_tag`) | 검증된 SHA 로 `overlays/stg` · `overlays/prod` PR |
+| dev | App 저장소 `ci-build-promote-publish.yml` (main push → 검사 · 빌드 · publish 성공 후 자동) | 새 이미지 `ghcr.io/cstpeace0191/todo-lab:<SHA>` → `envs/dev/values.yaml` `image.tag` PR |
+| stg · prod | 사람이 수동 실행 (`target_env`, `image_tag`) | 검증된 SHA 로 `envs/stg` · `envs/prod` 의 `image.tag` PR |
 | 반영 | Argo CD | dev · stg 는 자동 Sync, prod 는 `argocd app sync todo-prod` |
 | 롤백 | 사람 | 승격 PR 의 머지 커밋을 `git revert` |
 
-초기 `newTag: main` 은 publish job 이 SHA 태그와 함께 붙이는 가변 태그입니다. 첫 승격 PR 부터 커밋 SHA 로 바뀝니다.
-`images[].name` 에는 태그를 붙이지 않습니다 — promote job 의 yq 가 이 이름과 같은 항목만 고칩니다.
+`image.tag` 는 항상 **커밋 SHA** 입니다. 비어 있거나 `latest` 면 차트가 렌더링 단계에서 실패합니다 (`_helpers.tpl` 의 `required` · `fail`).
+`image.repository` 에는 태그를 붙이지 않습니다 — promote job 의 `env.IMAGE` 와 같아야 합니다.
+
+> **Kustomize → Helm 전환 메모** — 리소스 이름(`todo-app`)과 Deployment selector(`app.kubernetes.io/name: todo-app`)를 그대로 유지했으므로,
+> 이미 떠 있는 `todo-dev/stg/prod` 는 ApplicationSet 을 바꿔 적용해도 **삭제 · 재생성 없이** 이어받습니다 (라벨 2개 추가로 한 번 OutOfSync → Sync).
+> App 저장소의 promote job 은 4절대로 `envs/<env>/values.yaml` 을 고치도록 바꿔야 합니다.
 
 ---
 
@@ -46,25 +53,36 @@ todo-lab-config/
 - 매니페스트만 바뀌는 변경(메모리 · replica 등)에 앱 CI 를 다시 돌리지 않습니다.
 - Private 이므로 Argo CD 에는 **읽기 전용 PAT**, CI 에는 **쓰기 PAT(`CONFIG_REPO_TOKEN`)** 를 따로 줍니다 (최소 권한).
 
-### 1-2. `base` + `overlays` (Kustomize)
+### 1-2. Helm 차트 + 환경별 values
 
-- **`base/`** — 세 환경 공통의 Deployment · Service. 환경별 차이는 여기 넣지 않습니다.
-  - `replicas: 1` · `strategy: Recreate` — DB 가 SQLite 파일이라 파드 2개가 동시에 쓰면 안 됨
+- **`charts/todo-app/`** — 세 환경 공통의 Deployment · Service 템플릿과 기본값(`values.yaml`). 환경별 차이는 여기 넣지 않습니다.
+  - `replicaCount: 1` · `strategy: Recreate` — DB 가 SQLite 파일이라 파드 2개가 동시에 쓰면 안 됨
   - `emptyDir` 볼륨 `/data` · `/tmp` — `readOnlyRootFilesystem: true` 에서 쓰기 가능한 경로만 열어 둠 (학습용: 파드가 바뀌면 데이터 초기화)
-  - non-root(10001) · `capabilities: drop ALL` · `seccompProfile: RuntimeDefault` — 보안 기본값
+  - non-root(10001) · `capabilities: drop ALL` · `seccompProfile: RuntimeDefault` — 보안 기본값 (`podSecurityContext` · `securityContext`)
   - readiness · liveness probe `/api/greeting` — Argo CD 의 **Healthy** 판정 근거
-  - `AI_CLASSIFY_ENABLED=false` — Anthropic API 키 Secret 없이도 동작
-- **`overlays/<env>/`** — 환경별 차이만 적습니다.
+  - `env.AI_CLASSIFY_ENABLED: "false"` — Anthropic API 키 Secret 없이도 동작
+  - `fullnameOverride: todo-app` — Release 이름과 무관하게 리소스 이름을 `todo-app` 으로 고정
+- **`envs/<env>/values.yaml`** — 환경별 차이만 적습니다. Helm 은 `-f` 로 준 파일을 차트 `values.yaml` 위에 **깊은 병합(deep merge)** 합니다.
 
-| overlay | 네임스페이스 | 차이 |
+| values | 네임스페이스 | 차이 |
 |---|---|---|
-| dev | `todo-dev` | `newTag` 만 |
-| stg | `todo-stg` | `newTag` 만 (dev 와 같은 구성 → "운영 직전 검증") |
-| prod | `todo-prod` | `newTag` + Service `LoadBalancer`(외부 IP) + 메모리 limit `512Mi` |
+| `envs/dev` | `todo-dev` | `image.tag` 만 |
+| `envs/stg` | `todo-stg` | `image.tag` 만 (dev 와 같은 구성 → "운영 직전 검증") |
+| `envs/prod` | `todo-prod` | `image.tag` + `service.type: LoadBalancer`(외부 IP) + `resources.limits.memory: 512Mi` |
 
-- 환경 라벨 `app.kubernetes.io/environment` 는 `includeSelectors: false` 로 붙입니다. Deployment `selector` 는 생성 후 바꿀 수 없으므로(immutable) selector 에는 넣지 않습니다.
-- **이미지 태그는 `images[].newTag` 한 줄로만** 바꿉니다. 승격 PR 의 diff 가 항상 한 줄이라 리뷰가 쉽고, 기계(yq)가 안전하게 고칠 수 있습니다.
-- `newTag` 는 `main` 같은 가변 태그가 아니라 **커밋 SHA** 입니다. 같은 태그는 항상 같은 이미지이므로 "dev 에서 검증한 바로 그 이미지" 가 stg · prod 로 올라갑니다 (재빌드 없음).
+- 환경 라벨 `app.kubernetes.io/environment` 는 메타데이터에만 붙입니다. Deployment `selector` 는 생성 후 바꿀 수 없으므로(immutable) `selectorLabels` 에는 `app.kubernetes.io/name` 하나만 둡니다.
+- 네임스페이스는 values 에 적지 않습니다. 템플릿은 `{{ .Release.Namespace }}` 를 쓰고, Argo CD 가 destination 네임스페이스(`todo-<env>`)를 넘겨줍니다.
+- **이미지 태그는 `image.tag` 한 줄로만** 바꿉니다. 승격 PR 의 diff 가 항상 한 줄이라 리뷰가 쉽고, 기계(yq)가 안전하게 고칠 수 있습니다.
+- `image.tag` 는 `main` 같은 가변 태그가 아니라 **커밋 SHA** 입니다. 같은 태그는 항상 같은 이미지이므로 "dev 에서 검증한 바로 그 이미지" 가 stg · prod 로 올라갑니다 (재빌드 없음).
+
+로컬에서 렌더링 결과 확인:
+
+```bash
+helm lint charts/todo-app -f envs/prod/values.yaml --strict
+helm template todo-app charts/todo-app -n todo-prod -f envs/prod/values.yaml
+```
+
+> Argo CD 는 Helm 차트를 `helm template` 으로 렌더링한 뒤 `kubectl apply` 하듯 적용합니다. 클러스터에 Helm release(Secret)가 생기지 않으므로 `helm list` · `helm rollback` 은 쓰지 않고, 이력 · 롤백은 Git 으로 합니다.
 
 ### 1-3. `argocd/` — Argo CD 가 읽는 설정
 
@@ -81,9 +99,10 @@ todo-lab-config/
 **`applicationset.yaml` — ApplicationSet `todo` (Application 3개를 찍어내는 틀)**
 
 - `list` generator 의 `env: dev · stg · prod` 마다 Application `todo-{{.env}}` 를 만듭니다.
-  - source: 이 저장소 `main` 의 `overlays/{{.env}}`
+  - source: 이 저장소 `main` 의 Helm 차트 `charts/todo-app` + `helm.valueFiles: ../../envs/{{.env}}/values.yaml`
+  - `helm.releaseName: todo-app` — 기본값(Application 이름 `todo-dev` 등) 대신 고정
   - destination: 네임스페이스 `todo-{{.env}}`
-- 세 Application 을 따로 쓰면 오타 · 설정 차이가 생기기 쉬워, 하나의 템플릿으로 통일했습니다. 환경을 추가할 때는 `elements` 에 한 줄 + overlay 폴더 하나면 됩니다.
+- 세 Application 을 따로 쓰면 오타 · 설정 차이가 생기기 쉬워, 하나의 템플릿으로 통일했습니다. 환경을 추가할 때는 `elements` 에 한 줄 + `envs/<env>/values.yaml` 하나면 됩니다.
 - `templatePatch` 로 **`auto: true` 인 dev · stg 에만** `automated` (prune · selfHeal) 를 붙입니다.
   - `prune` — Git 에서 지운 리소스를 클러스터에서도 삭제
   - `selfHeal` — 누가 `kubectl edit` 로 바꿔도 Git 상태로 되돌림 (drift 방지)
@@ -102,9 +121,10 @@ todo-lab-config/
 
 승격 PR · 수동 수정 PR 마다 dev · stg · prod 3개 환경을 각각:
 
-1. `kustomize build` — overlay 가 렌더링되는지
-2. `kubeconform -strict` — Kubernetes 1.33 스키마에 맞는지
-3. `kube-linter` (`.kube-linter.yaml`) — non-root · readOnly 루트 FS · 권한 상승 금지 · CPU/메모리 requests · probe · `latest` 태그 금지 · Service 대상 존재 여부
+1. `helm lint --strict` — 차트 · values 문법 검사
+2. `helm template` — 차트 + `envs/<env>/values.yaml` 이 렌더링되는지 (`image.tag` 누락 · `latest` 면 여기서 실패)
+3. `kubeconform -strict` — Kubernetes 1.33 스키마에 맞는지
+4. `kube-linter` (`.kube-linter.yaml`) — non-root · readOnly 루트 FS · 권한 상승 금지 · CPU/메모리 requests · probe · `latest` 태그 금지 · Service 대상 존재 여부
 
 잘못된 매니페스트가 main 에 들어가 Argo CD Sync 가 실패하는 일을 **머지 전에** 막습니다.
 
@@ -185,7 +205,7 @@ argocd app list
 
 ## 3. GitHub Actions 에서 배포까지의 흐름
 
-GitHub Actions 는 **클러스터에 직접 배포하지 않습니다.** 하는 일은 "이미지를 만들고, 이 저장소에 `newTag` 를 바꾸는 PR 을 여는 것" 까지이고, 실제 배포는 그 PR 이 머지된 뒤 Argo CD 가 합니다.
+GitHub Actions 는 **클러스터에 직접 배포하지 않습니다.** 하는 일은 "이미지를 만들고, 이 저장소에 `image.tag` 를 바꾸는 PR 을 여는 것" 까지이고, 실제 배포는 그 PR 이 머지된 뒤 Argo CD 가 합니다.
 
 ```
  ① 개발자: todo-lab9 main 에 push
@@ -196,7 +216,7 @@ GitHub Actions 는 **클러스터에 직접 배포하지 않습니다.** 하는 
         → publish : ghcr.io/cstpeace0191/todo-lab:<SHA> (+ :main)   [GITHUB_TOKEN]
                     GAR …/suntaechung-repo/todo-lab:<SHA>          [WIF, 선택]
         → promote : todo-lab-config 를 checkout                     [CONFIG_REPO_TOKEN]
-                    yq 로 overlays/dev/kustomization.yaml 의 newTag = <SHA>
+                    yq 로 envs/dev/values.yaml 의 image.tag = <SHA>
                     브랜치 promote/dev-<SHA7> push → PR "promote(dev): todo-app <SHA7>"
       │
       ▼
@@ -207,7 +227,7 @@ GitHub Actions 는 **클러스터에 직접 배포하지 않습니다.** 하는 
       │
       ▼
  ⑤ Argo CD (GKE 안)   3분마다 main 을 Pull (또는 Refresh)
-      overlays/dev 렌더링 결과 ≠ 클러스터 상태 → OutOfSync
+      charts/todo-app + envs/dev 렌더링 결과 ≠ 클러스터 상태 → OutOfSync
       todo-dev 는 automated → 자동 Sync → 새 ReplicaSet → 노드가 ghcr 에서 이미지 pull
       readiness probe 통과 → Synced · Healthy
 ```
@@ -221,7 +241,7 @@ GitHub Actions 는 **클러스터에 직접 배포하지 않습니다.** 하는 
 | 검증 | 이 저장소 `validate.yml` | dev · stg · prod pass |
 | 배포 | PR 머지 → Argo CD 자동 Sync | `todo-dev` 에 새 이미지 |
 
-같은 SHA 로 다시 실행해도 브랜치만 갱신하고 PR 을 중복으로 만들지 않습니다. `newTag` 가 이미 그 SHA 면 "이미 <SHA> 입니다" 로 끝납니다.
+같은 SHA 로 다시 실행해도 브랜치만 갱신하고 PR 을 중복으로 만들지 않습니다. `image.tag` 가 이미 그 SHA 면 "이미 <SHA> 입니다" 로 끝납니다.
 여러 번 push 해서 dev 승격 PR 이 여러 개 쌓이면 **가장 최신 PR 만 머지**하고 나머지는 닫습니다.
 
 ### 3-2. stg · prod — 검증된 SHA 를 수동 승격 (재빌드 없음)
@@ -278,3 +298,26 @@ curl http://localhost:8082/api/greeting
 | App CI promote | 이 저장소에 브랜치 · PR | Secret `CONFIG_REPO_TOKEN` (Fine-grained PAT) | Contents · Pull requests: Read and write |
 | Argo CD | 이 저장소 clone | Repository credential (Fine-grained PAT) | Contents: Read-only |
 | GKE 노드 | 이미지 pull | 없음 (ghcr · GAR 모두 Public) | — |
+
+---
+
+## 4. App 저장소 promote job 수정 (Kustomize → Helm)
+
+`todo-lab9/.github/workflows/ci-build-promote-publish.yml` 의 **Update newTag (overlays/<env>)** step 을 아래로 바꿉니다. 나머지(PR 생성 step)는 그대로입니다.
+
+```yaml
+      - name: Update image.tag (envs/<env>/values.yaml)
+        working-directory: config
+        run: |
+          F="envs/${TARGET_ENV}/values.yaml"
+          # 차트 기본값의 이미지 이름과 env.IMAGE 가 다르면 엉뚱한 이미지로 승격되므로 먼저 확인
+          REPO=$(yq '.image.repository' charts/todo-app/values.yaml)
+          if [ "$REPO" != "$IMAGE" ]; then
+            echo "::error file=charts/todo-app/values.yaml::image.repository('${REPO}') 와 env.IMAGE('${IMAGE}') 가 다릅니다."
+            exit 1
+          fi
+          yq -i '.image.tag = strenv(IMAGE_TAG)' "$F"
+          cat "$F"
+```
+
+`env.IMAGE` 주석의 "overlays/*/kustomization.yaml images[].name" 도 "charts/todo-app/values.yaml 의 image.repository" 로 고칩니다.

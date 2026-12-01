@@ -25,7 +25,11 @@ spec:
       source:
         repoURL: https://github.com/cstpeace0191/todo-lab-config.git
         targetRevision: main
-        path: "overlays/{{.env}}"
+        path: charts/todo-app            # Helm 차트 (Argo CD 가 helm template 으로 렌더링)
+        helm:
+          releaseName: todo-app          # 기본값(todo-dev 등) 대신 고정 — 렌더링 결과 이름을 환경과 무관하게 유지
+          valueFiles:
+            - "../../envs/{{.env}}/values.yaml"   # 차트 기본값 위에 환경별 차이만 덮어씀
       destination:
         server: https://kubernetes.default.svc
         namespace: "todo-{{.env}}"
