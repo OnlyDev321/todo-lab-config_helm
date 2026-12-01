@@ -1,11 +1,11 @@
-# todo-lab-config
+# todo-lab-config_helm
 
 [getting-started-todo-app-fastapi](https://github.com/cstpeace0191/getting-started-todo-app-fastapi) 의 **Config 저장소**입니다 (보충자료 Lab 4).
 클러스터가 따라야 할 상태(Kubernetes 매니페스트)만 담고, 앱 소스 코드는 담지 않습니다.
 Argo CD 가 이 저장소를 Pull 해서 클러스터에 동기화합니다.
 
 ```
-todo-lab-config/
+todo-lab-config_helm/
 ├── charts/todo-app/             # Helm 차트 — 세 환경 공통 Deployment(todo-app :3000) · Service(ClusterIP :80 → 3000)
 │   ├── Chart.yaml
 │   ├── values.yaml              # 공통 기본값 (Kustomize 의 base/ 에 해당)
