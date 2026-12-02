@@ -10,11 +10,11 @@ metadata:
 rules:
   - apiGroups: ["argoproj.io"]
     resources: ["applicationsets"]
-    resourceNames: ["todo"]               # 이 ApplicationSet 하나만
+    resourceNames: ["todo-helm"]          # 이 ApplicationSet 하나만
     verbs: ["get", "patch"]
   - apiGroups: ["argoproj.io"]
     resources: ["applications"]
-    resourceNames: ["todo-dev", "todo-stg"]   # 삭제 대상이 되는 이전 단계 앱만 (prod 는 대상 아님)
+    resourceNames: ["todo-helm-dev", "todo-helm-stg"]   # 삭제 대상이 되는 이전 단계 앱만 (prod 는 대상 아님)
     verbs: ["get", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

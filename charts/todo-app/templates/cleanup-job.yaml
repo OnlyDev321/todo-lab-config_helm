@@ -35,30 +35,34 @@ spec:
               value: {{ .Values.cleanup.removeEnvs | quote }}
             - name: HOME                                   # kubectl 캐시 위치 (루트 FS 는 읽기 전용)
               value: /tmp
+            - name: APP_PREFIX                             # 삭제할 Application 이름 = <APP_PREFIX>-<env>
+              value: {{ .Values.cleanup.appPrefix | quote }}
+            - name: APPSET_NAME                            # elements 를 고칠 ApplicationSet
+              value: {{ .Values.cleanup.appSetName | quote }}
           command: ["/bin/sh", "-ec"]
           args:
             - |
-              [ -n "$REMOVE_ENVS" ] || { echo "REMOVE_ENVS 가 비어 있습니다"; exit 1; }
+              [ -n "$REMOVE_ENVS" ] && [ -n "$APP_PREFIX" ] && [ -n "$APPSET_NAME" ] || { echo "REMOVE_ENVS · APP_PREFIX · APPSET_NAME 이 필요합니다"; exit 1; }
               NS=argocd
               for E in $REMOVE_ENVS; do
-                echo "== todo-$E 정리"
+                echo "== $APP_PREFIX-$E 정리"
                 # Application 삭제 시 Deployment · Service 까지 지우도록 finalizer 를 보장 (기존 앱 대비)
-                if kubectl -n "$NS" get application "todo-$E" >/dev/null 2>&1; then
-                  kubectl -n "$NS" patch application "todo-$E" --type=merge \
+                if kubectl -n "$NS" get application "$APP_PREFIX-$E" >/dev/null 2>&1; then
+                  kubectl -n "$NS" patch application "$APP_PREFIX-$E" --type=merge \
                     -p '{"metadata":{"finalizers":["resources-finalizer.argocd.argoproj.io"]}}'
                 fi
                 # ApplicationSet elements 에서 env 항목의 위치(1부터)를 찾아 제거 → ApplicationSet 이 Application 삭제
                 # (Application 만 지우면 ApplicationSet 이 곧바로 다시 만들기 때문에 항목 자체를 제거한다)
-                IDX=$(kubectl -n "$NS" get applicationset todo \
+                IDX=$(kubectl -n "$NS" get applicationset "$APPSET_NAME" \
                         -o jsonpath='{range .spec.generators[0].list.elements[*]}{.env}{"\n"}{end}' \
                       | grep -nx "$E" | cut -d: -f1 || true)
                 if [ -z "$IDX" ]; then
                   echo "elements 에 $E 가 없습니다 (이미 삭제됨)"
                   continue
                 fi
-                kubectl -n "$NS" patch applicationset todo --type=json \
+                kubectl -n "$NS" patch applicationset "$APPSET_NAME" --type=json \
                   -p "[{\"op\":\"remove\",\"path\":\"/spec/generators/0/list/elements/$((IDX-1))\"}]"
-                echo "todo-$E 를 elements 에서 제거했습니다 → Application · 리소스가 삭제됩니다"
+                echo "$APP_PREFIX-$E 를 elements 에서 제거했습니다 → Application · 리소스가 삭제됩니다"
               done
           resources:
             requests:

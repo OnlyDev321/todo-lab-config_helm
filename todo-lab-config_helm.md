@@ -13,7 +13,7 @@ todo-lab-config_helm/
 │                                #   cleanup-job.yaml · cleanup-serviceaccount.yaml (stg · prod 만 렌더링 — 5절)
 ├── envs/
 │   ├── dev/values.yaml          # todo-dev  · 자동 Sync
-│   ├── stg/values.yaml          # todo-stg  · 자동 Sync
+│   ├── stg/values.yaml          # todo-stg  · 수동 Sync (자동이면 Hook 이 즉시 dev 를 지움)
 │   └── prod/values.yaml         # todo-prod · LoadBalancer · 메모리 512Mi · 수동 Sync
 ├── argocd/
 │   ├── project.yaml             # AppProject todo — 허용 저장소 · todo-* 네임스페이스 · prod Sync Window
@@ -28,7 +28,7 @@ todo-lab-config_helm/
 |---|---|---|
 | dev | App 저장소 `ci-build-promote-publish.yml` (main push → 검사 · 빌드 · publish 성공 후 자동) | 새 이미지 `ghcr.io/cstpeace0191/todo-lab:<SHA>` → `envs/dev/values.yaml` `image.tag` PR |
 | stg · prod | 사람이 수동 실행 (`target_env`, `image_tag`) | 검증된 SHA 로 `envs/stg` · `envs/prod` 의 `image.tag` PR |
-| 반영 | Argo CD | dev · stg 는 자동 Sync, prod 는 `argocd app sync todo-prod` |
+| 반영 | Argo CD | dev 는 자동 Sync, stg · prod 는 수동 Sync (`argocd app sync todo-helm-<env>`) |
 | 롤백 | 사람 | 승격 PR 의 머지 커밋을 `git revert` |
 
 `image.tag` 는 항상 **커밋 SHA** 입니다. 비어 있거나 `latest` 면 차트가 렌더링 단계에서 실패합니다 (`_helpers.tpl` 의 `required` · `fail`).
@@ -98,7 +98,7 @@ helm template todo-app charts/todo-app -n todo-prod -f envs/prod/values.yaml
 | `namespaceResourceWhitelist` | Deployment · Service · ServiceAccount · batch/Job | 그 외(Secret · Ingress 등)가 들어오면 Sync 거부 → 필요하면 여기에 추가. ServiceAccount · Job 은 5절의 PostSync Hook 용 |
 | `syncWindows` | `todo-prod` 는 평일 10:00 KST 부터 8시간만 허용, `manualSync: true` | 운영 배포 시간 통제. 창 밖이어도 사람의 수동 Sync 는 허용 |
 
-**`applicationset.yaml` — ApplicationSet `todo` (Application 3개를 찍어내는 틀)**
+**`applicationset.yaml` — ApplicationSet `todo-helm` (Application 3개를 찍어내는 틀)**
 
 - `list` generator 의 `env: dev · stg · prod` 마다 Application `todo-{{.env}}` 를 만듭니다.
   - source: 이 저장소 `main` 의 Helm 차트 `charts/todo-app` + `helm.valueFiles: ../../envs/{{.env}}/values.yaml`
@@ -203,7 +203,7 @@ argocd app list
 # todo-prod  OutOfSync Missing Manual       ← prod 는 사람이 Sync 할 때까지 대기
 ```
 
-`argocd app get todo-dev` · `kubectl get deploy,pods,svc -n todo-dev` 로 이미지 · 상태를 확인합니다.
+`argocd app get todo-helm-dev` · `kubectl get deploy,pods,svc -n todo-dev` 로 이미지 · 상태를 확인합니다.
 
 ---
 
@@ -260,8 +260,8 @@ gh workflow run ci-build-promote-publish.yml -R cstpeace0191/todo-lab9 --ref mai
 gh workflow run ci-build-promote-publish.yml -R cstpeace0191/todo-lab9 --ref main \
   -f target_env=prod -f image_tag=<같은 SHA>
 # → PR "promote(prod)" → 머지 → todo-prod 는 OutOfSync 로 대기
-argocd app sync todo-prod      # 사람이 승인 = Sync (평일 10~18시 KST 창, manualSync 허용)
-argocd app wait todo-prod --health --timeout 300
+argocd app sync todo-helm-prod      # 사람이 승인 = Sync (평일 10~18시 KST 창, manualSync 허용)
+argocd app wait todo-helm-prod --health --timeout 300
 ```
 
 GUI: todo-lab9 → Actions → **CI · Publish · Promote** → **Run workflow** → `target_env` · `image_tag` 입력.
@@ -284,7 +284,7 @@ GUI: todo-lab9 → Actions → **CI · Publish · Promote** → **Run workflow**
 
 ```bash
 argocd app list                                         # SYNC STATUS · HEALTH
-argocd app get todo-stg --refresh                       # 머지 직후 바로 반영하고 싶을 때
+argocd app get todo-helm-stg --refresh                       # 머지 직후 바로 반영하고 싶을 때
 kubectl get deploy todo-app -n todo-stg -o jsonpath='{.spec.template.spec.containers[0].image}'; echo
 kubectl port-forward -n todo-stg svc/todo-app 8082:80   # dev · stg 는 ClusterIP
 curl http://localhost:8082/api/greeting
@@ -349,7 +349,7 @@ curl http://localhost:8082/api/greeting
 todo-stg(또는 prod) Sync ─▶ 리소스 적용 ─▶ Healthy ─▶ PostSync Hook(Job) 실행
                                                        │
          Job: ① 이전 앱 Application 에 finalizer 보장
-              ② 클러스터 ApplicationSet `todo` 의 elements 에서 해당 env 항목 제거
+              ② 클러스터 ApplicationSet `todo-helm` 의 elements 에서 해당 env 항목 제거
                                                        │
          ApplicationSet 컨트롤러 ─▶ Application 삭제 ─▶ finalizer 가 Deployment · Service 까지 삭제
 ```
@@ -382,10 +382,10 @@ Job 안의 핵심 로직(요약):
 
 ```sh
 for E in $REMOVE_ENVS; do
-  kubectl -n argocd patch application "todo-$E" --type=merge -p '{"metadata":{"finalizers":["resources-finalizer.argocd.argoproj.io"]}}'
-  IDX=$(kubectl -n argocd get applicationset todo -o jsonpath='{range .spec.generators[0].list.elements[*]}{.env}{"\n"}{end}' | grep -nx "$E" | cut -d: -f1)
+  kubectl -n argocd patch application "$APP_PREFIX-$E" --type=merge -p '{"metadata":{"finalizers":["resources-finalizer.argocd.argoproj.io"]}}'
+  IDX=$(kubectl -n argocd get applicationset todo-helm -o jsonpath='{range .spec.generators[0].list.elements[*]}{.env}{"\n"}{end}' | grep -nx "$E" | cut -d: -f1)
   [ -z "$IDX" ] && continue                                   # 이미 없으면 건너뜀
-  kubectl -n argocd patch applicationset todo --type=json -p "[{\"op\":\"remove\",\"path\":\"/spec/generators/0/list/elements/$((IDX-1))\"}]"
+  kubectl -n argocd patch applicationset todo-helm --type=json -p "[{\"op\":\"remove\",\"path\":\"/spec/generators/0/list/elements/$((IDX-1))\"}]"
 done
 ```
 
@@ -399,8 +399,8 @@ Job 은 argocd 네임스페이스의 리소스를 고쳐야 해서 권한이 필
 
 | 권한 | 대상 | 동사 |
 |---|---|---|
-| `applicationsets` | `todo` 하나 (`resourceNames`) | `get`, `patch` |
-| `applications` | `todo-dev`, `todo-stg` 두 개만 | `get`, `patch` |
+| `applicationsets` | `todo-helm` 하나 (`resourceNames`) | `get`, `patch` |
+| `applications` | `todo-helm-dev`, `todo-helm-stg` 두 개만 | `get`, `patch` |
 
 - 이 권한은 ServiceAccount `env-cleanup` (todo-stg · todo-prod 네임스페이스)에만 바인딩됩니다.
 - AppProject 의 destination 이 `todo-*` 로 제한돼 있어 argocd 네임스페이스 리소스는 차트에 넣을 수 없습니다. 그래서 Role · RoleBinding 은 `argocd/` 폴더에서 관리합니다.
@@ -426,7 +426,7 @@ kubectl apply -f argocd/env-cleanup-rbac.yaml -f argocd/project.yaml -f argocd/a
 
 ```bash
 kubectl -n todo-stg get job,sa            # Sync 직후 Job 이 보이다가 성공하면 삭제됨
-kubectl -n argocd get applicationset todo -o jsonpath='{.spec.generators[0].list.elements}{"\n"}'
+kubectl -n argocd get applicationset todo-helm -o jsonpath='{.spec.generators[0].list.elements}{"\n"}'
 kubectl -n argocd get applications        # 이전 단계 앱이 사라졌는지
 ```
 
@@ -463,7 +463,7 @@ helm template todo-app charts/todo-app -n todo-prod -f envs/prod/values.yaml | g
 
 **증상** — Argo CD UI 에서 `todo-dev` 등을 Delete 해도 잠시 뒤 같은 앱이 다시 나타납니다.
 
-**원인** — 이 앱들은 ApplicationSet `todo` 가 관리합니다. ApplicationSet 은 "`elements` 목록 = 있어야 할 앱" 규칙으로 동작하므로, 목록에 항목이 남아 있으면 앱을 지워도 **몇 초 안에 다시 만듭니다.** (컨트롤러 로그에 `created Application` 이 Delete 때마다 찍힘) 5-2절의 Hook 은 **Sync 성공 시에만** 항목을 제거하고, UI Delete 는 감지하지 않습니다.
+**원인** — 이 앱들은 ApplicationSet `todo-helm` 가 관리합니다. ApplicationSet 은 "`elements` 목록 = 있어야 할 앱" 규칙으로 동작하므로, 목록에 항목이 남아 있으면 앱을 지워도 **몇 초 안에 다시 만듭니다.** (컨트롤러 로그에 `created Application` 이 Delete 때마다 찍힘) 5-2절의 Hook 은 **Sync 성공 시에만** 항목을 제거하고, UI Delete 는 감지하지 않습니다.
 
 | 방법 | 결과 |
 |---|---|
@@ -474,9 +474,9 @@ helm template todo-app charts/todo-app -n todo-prod -f envs/prod/values.yaml | g
 
 ```bash
 E=dev        # dev | stg | prod
-IDX=$(kubectl -n argocd get applicationset todo \
+IDX=$(kubectl -n argocd get applicationset todo-helm \
         -o jsonpath='{range .spec.generators[0].list.elements[*]}{.env}{"\n"}{end}' | grep -nx "$E" | cut -d: -f1)
-[ -n "$IDX" ] && kubectl -n argocd patch applicationset todo --type=json \
+[ -n "$IDX" ] && kubectl -n argocd patch applicationset todo-helm --type=json \
   -p "[{\"op\":\"remove\",\"path\":\"/spec/generators/0/list/elements/$((IDX-1))\"}]"
 ```
 
@@ -493,6 +493,8 @@ IDX=$(kubectl -n argocd get applicationset todo \
 ---
 
 ## 6. todo-dev · stg · prod 앱을 띄울 때 내부적으로 일어나는 일
+
+> 이 절의 실행 기록(출력 예의 `todo-dev` · `todo-stg` · `todo-prod`)은 Config 저장소 전환 기능을 넣기 전, Application 이름이 `todo-<env>` 이던 때의 것입니다. 현재 이름은 `todo-helm-<env>` 입니다 (7절).
 
 앱을 "띄운다" 는 것은 두 단계입니다.
 
@@ -571,23 +573,23 @@ kubectl -n argocd get applications
 |---|---|
 | `project.yaml` | AppProject `todo` 의 `sourceRepos` 가 `…/todo-lab-config_helm.git` 이 됨, `ServiceAccount` · `batch/Job` 허용 (없으면 UI 에서 앱 생성 시 `not permitted in project 'todo'`) |
 | `env-cleanup-rbac.yaml` | argocd 네임스페이스에 Role · RoleBinding `env-cleanup` 생성 (stg · prod 의 Hook 이 쓸 최소 권한) |
-| `applicationset-manual.yaml` | ApplicationSet `todo` 갱신 → 컨트롤러가 Application 3개 생성 |
+| `applicationset-manual.yaml` | ApplicationSet `todo-helm` 갱신 → 컨트롤러가 Application 3개 생성 |
 
 생성된 Application 은 `source`(`todo-lab-config_helm.git` · `charts/todo-app` · `valueFiles: ../../envs/<env>/values.yaml` · `releaseName: todo-app`), `destination`(`todo-<env>`), `syncOptions: CreateNamespace=true`, finalizer 를 갖고, `auto: false` 라 **`automated` 가 없습니다.**
 
 **⑤ todo-dev 만 Sync 요청 → ② 배포**
 
 ```bash
-kubectl -n argocd patch application todo-dev --type=merge \
+kubectl -n argocd patch application todo-helm-dev --type=merge \
   -p '{"operation":{"initiatedBy":{"username":"admin"},"sync":{"revision":"main"}}}'
 ```
 
-- Application 의 `operation` 필드는 "지금 이 작업을 실행하라" 는 요청입니다. application-controller 가 이를 감지해 Sync 를 수행하고 끝나면 `status.operationState` 에 결과를 기록합니다. **UI 의 SYNC 버튼 · `argocd app sync todo-dev` 가 하는 일과 같습니다.** (`argocd` CLI 로그인 없이 `kubectl` 만으로 가능)
+- Application 의 `operation` 필드는 "지금 이 작업을 실행하라" 는 요청입니다. application-controller 가 이를 감지해 Sync 를 수행하고 끝나면 `status.operationState` 에 결과를 기록합니다. **UI 의 SYNC 버튼 · `argocd app sync todo-helm-dev` 가 하는 일과 같습니다.** (`argocd` CLI 로그인 없이 `kubectl` 만으로 가능)
 
 **⑥ 완료까지 대기**
 
 ```bash
-kubectl -n argocd get application todo-dev \
+kubectl -n argocd get application todo-helm-dev \
   -o jsonpath='{.status.sync.status}/{.status.health.status}/{.status.operationState.phase}'
 # OutOfSync/Missing/Running  →  Synced/Healthy/Succeeded   (약 20초)
 ```
@@ -638,9 +640,9 @@ helm template todo-app charts/todo-app -n todo-dev -f envs/dev/values.yaml
 명령 형태는 dev 와 같고 앱 이름만 다릅니다.
 
 ```bash
-kubectl -n argocd patch application todo-stg  --type=merge -p '{"operation":{"initiatedBy":{"username":"admin"},"sync":{"revision":"main"}}}'
-kubectl -n argocd patch application todo-prod --type=merge -p '{"operation":{"initiatedBy":{"username":"admin"},"sync":{"revision":"main"}}}'
-# 또는 UI 의 SYNC → SYNCHRONIZE,  argocd app sync todo-stg
+kubectl -n argocd patch application todo-helm-stg  --type=merge -p '{"operation":{"initiatedBy":{"username":"admin"},"sync":{"revision":"main"}}}'
+kubectl -n argocd patch application todo-helm-prod --type=merge -p '{"operation":{"initiatedBy":{"username":"admin"},"sync":{"revision":"main"}}}'
+# 또는 UI 의 SYNC → SYNCHRONIZE,  argocd app sync todo-helm-stg
 ```
 
 **todo-stg 를 Sync 하면**
@@ -652,7 +654,7 @@ kubectl -n argocd patch application todo-prod --type=merge -p '{"operation":{"in
 ```bash
 kubectl -n todo-stg get job,sa            # Job 은 성공하면 곧 삭제됨
 kubectl -n argocd get applications        # todo-dev 가 사라졌는지
-kubectl -n argocd get applicationset todo -o jsonpath='{.spec.generators[0].list.elements}{"\n"}'
+kubectl -n argocd get applicationset todo-helm -o jsonpath='{.spec.generators[0].list.elements}{"\n"}'
 ```
 
 **todo-prod 를 Sync 하면**
@@ -672,8 +674,33 @@ curl http://<EXTERNAL-IP>/api/greeting    # HTTP(80) 만 열림 — 브라우저
 | 하고 싶은 일 | UI | `argocd` CLI | `kubectl` (이번에 사용) |
 |---|---|---|---|
 | 앱 생성 | (ApplicationSet 이 자동) | — | `kubectl apply -f applicationset…yaml` |
-| Sync | 앱 카드 **SYNC → SYNCHRONIZE** | `argocd app sync todo-dev` | `kubectl -n argocd patch application todo-dev --type=merge -p '{"operation":{…}}'` |
-| 완료 대기 | 앱 화면 상태 | `argocd app wait todo-dev --health --timeout 300` | `kubectl -n argocd get application todo-dev -o jsonpath='{.status…}'` 반복 |
-| Git 변경 즉시 감지 | **REFRESH** | `argocd app get todo-dev --refresh` | `kubectl -n argocd annotate application todo-dev argocd.argoproj.io/refresh=normal --overwrite` |
+| Sync | 앱 카드 **SYNC → SYNCHRONIZE** | `argocd app sync todo-helm-dev` | `kubectl -n argocd patch application todo-helm-dev --type=merge -p '{"operation":{…}}'` |
+| 완료 대기 | 앱 화면 상태 | `argocd app wait todo-helm-dev --health --timeout 300` | `kubectl -n argocd get application todo-helm-dev -o jsonpath='{.status…}'` 반복 |
+| Git 변경 즉시 감지 | **REFRESH** | `argocd app get todo-helm-dev --refresh` | `kubectl -n argocd annotate application todo-helm-dev argocd.argoproj.io/refresh=normal --overwrite` |
 
 `argocd` CLI 는 `argocd login` 이 필요하지만, `kubectl` 방식은 kubeconfig 만 있으면 됩니다.
+
+
+---
+
+## 7. Config 저장소 선택(`CONFIG_REPO`)에 따른 앱 자동 전환
+
+`todo-lab9` 워크플로의 `env.CONFIG_REPO` 를 바꿔 push 하면, Argo CD 가 이를 읽어 **비활성 저장소의 앱은 삭제하고 활성 저장소의 앱을 기동**합니다 (전체 설명 · 구조 · 설치 순서: `todo-lab9/ArgoCD-workflow.md` 6절).
+
+| 이 저장소가 | 클러스터 상태 |
+|---|---|
+| **활성** (`CONFIG_REPO: cstpeace0191/todo-lab-config_helm`) | ApplicationSet `todo-helm` → Application `todo-helm-dev`(자동 Sync) · `todo-helm-stg` · `todo-helm-prod`(수동 Sync) |
+| **비활성** (`…_kustomize` 가 활성) | `todo-helm` ApplicationSet 과 `todo-helm-*` 앱이 삭제됨 (리소스 포함) |
+
+**이 저장소에서 바뀐 것**
+
+| 파일 | 내용 |
+|---|---|
+| `argocd/applicationset.yaml` | ApplicationSet `todo` → **`todo-helm`**, Application `todo-{{.env}}` → **`todo-helm-{{.env}}`**, 라벨 `config: helm`, `auto` 는 **dev 만 true** (stg 가 자동이면 Sync 즉시 Hook 이 dev 를 삭제) |
+| `argocd/project.yaml` | `sourceRepos` 에 helm · kustomize 두 저장소 모두 허용 (전환 중 이전 저장소 앱이 삭제되는 동안에도 필요) |
+| `argocd/env-cleanup-rbac.yaml` | Hook 이 고칠 수 있는 이름: ApplicationSet `todo-helm`, Application `todo-helm-dev` · `todo-helm-stg` |
+| `charts/todo-app/templates/cleanup-job.yaml` · `values.yaml` | Hook 스크립트가 이름을 `APP_PREFIX` · `APPSET_NAME`(`cleanup.appPrefix` · `cleanup.appSetName` values, 값 `todo-helm`)으로 받음 |
+
+- 이 문서의 명령어에 나오는 `argocd app … todo-helm-<env>` · `applicationset todo-helm` 는 이 이름 규칙을 따릅니다. 본문에서 `todo-dev` 처럼 줄여 쓴 곳은 **환경(네임스페이스)** 을 가리킵니다.
+- 전환하면 비활성 저장소의 **prod 도 삭제**됩니다 (LoadBalancer 외부 IP 해제, 서비스 중단 · 데이터 유실). 새 prod 는 수동 Sync 이고 IP 가 새로 할당됩니다.
+- 활성이 되는 저장소의 `main` 에 위 변경이 push 되어 있어야 합니다.

@@ -22,6 +22,8 @@ replicaCount: 1               # SQLite 파일 DB → 파드 1개
 #   envs/prod : removeEnvs: "dev stg"      (공백으로 구분, 이미 없는 앱은 건너뜀)
 cleanup:
   removeEnvs: ""
+  appSetName: todo-helm                  # Hook 이 elements 를 고칠 ApplicationSet
+  appPrefix: todo-helm                   # 삭제할 Application 이름 = <appPrefix>-<env>
   image: alpine/k8s:1.33.13               # kubectl + sh (클러스터 버전 1.33 에 맞춤)
 
 service:
