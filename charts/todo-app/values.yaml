@@ -17,6 +17,13 @@ image:
 
 replicaCount: 1               # SQLite 파일 DB → 파드 1개
 
+# Sync 성공 후 이전 단계 앱을 삭제하는 PostSync Hook (비어 있으면 렌더링하지 않음)
+#   envs/stg  : removeEnvs: "dev"
+#   envs/prod : removeEnvs: "dev stg"      (공백으로 구분, 이미 없는 앱은 건너뜀)
+cleanup:
+  removeEnvs: ""
+  image: alpine/k8s:1.33.13               # kubectl + sh (클러스터 버전 1.33 에 맞춤)
+
 service:
   type: ClusterIP
   port: 80

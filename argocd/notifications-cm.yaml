@@ -16,7 +16,7 @@ data:
     webhook:
       github:
         method: POST
-        path: /repos/cstpeace0191/todo-lab-config/dispatches
+        path: /repos/cstpeace0191/todo-lab-config_helm/dispatches
         body: |
           {"event_type": "argocd-sync-failed",
            "client_payload": {"app": "{{.app.metadata.name}}",

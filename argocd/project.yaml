@@ -6,7 +6,7 @@ metadata:
 spec:
   description: getting-started-todo-app-fastapi-claude (dev · stg · prod)
   sourceRepos:
-    - https://github.com/cstpeace0191/todo-lab-config.git
+    - https://github.com/cstpeace0191/todo-lab-config_helm.git
   destinations:
     - server: https://kubernetes.default.svc
       namespace: todo-*
@@ -18,6 +18,10 @@ spec:
       kind: Deployment
     - group: ""
       kind: Service
+    - group: ""
+      kind: ServiceAccount          # PostSync Hook(이전 단계 앱 정리) 용
+    - group: batch
+      kind: Job                     # PostSync Hook(이전 단계 앱 정리) 용
   syncWindows:
     - kind: allow
       schedule: "0 1 * * 1-5"      # 평일 10:00 KST(UTC 01:00)부터
