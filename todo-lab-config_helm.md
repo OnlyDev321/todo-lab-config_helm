@@ -176,12 +176,12 @@ argocd repo list            # CONNECTION STATUS: Successful
 **Secret (선언형)** — 라벨 `argocd.argoproj.io/secret-type=repository` 가 붙은 Secret 을 Argo CD 가 저장소로 인식합니다.
 
 ```bash
-kubectl -n argocd create secret generic repo-todo-lab-config_helm \
+kubectl -n argocd create secret generic repo-todo-lab-config-helm \
   --from-literal=type=git \
   --from-literal=url=https://github.com/cstpeace0191/todo-lab-config_helm.git \
   --from-literal=username=cstpeace0191 \
   --from-literal=password=<GitHub 에서 만든 PAT 값>
-kubectl -n argocd label secret repo-todo-lab-config_helm argocd.argoproj.io/secret-type=repository
+kubectl -n argocd label secret repo-todo-lab-config-helm argocd.argoproj.io/secret-type=repository
 ```
 
 | 오류 | 원인 |
