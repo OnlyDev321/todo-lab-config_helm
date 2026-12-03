@@ -27,5 +27,5 @@ spec:
     - kind: allow
       schedule: "0 1 * * 1-5"      # 평일 10:00 KST(UTC 01:00)부터
       duration: 8h
-      applications: ["todo-prod"]
+      applications: ["todo-*-prod"]   # todo-kustomize-prod · todo-helm-prod
       manualSync: true

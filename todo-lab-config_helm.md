@@ -17,7 +17,7 @@ todo-lab-config_helm/
 │   └── prod/values.yaml         # todo-prod · LoadBalancer · 메모리 512Mi · 수동 Sync
 ├── argocd/
 │   ├── project.yaml             # AppProject todo — 허용 저장소 · todo-* 네임스페이스 · prod Sync Window
-│   ├── applicationset.yaml      # todo-dev · todo-stg · todo-prod 생성 (차트 + envs/<env>/values.yaml, prod 는 automated 없음)
+│   ├── applicationset.yaml      # todo-helm-dev · todo-helm-stg · todo-helm-prod 생성 (차트 + envs/<env>/values.yaml, dev 만 automated)
 │   ├── env-cleanup-rbac.yaml    # 이전 단계 앱 정리 Hook 용 Role · RoleBinding (5절)
 │   ├── root-app.yaml            # (선택) App of Apps
 │   └── notifications-cm.yaml    # (선택) Sync 실패 → GitHub repository_dispatch
@@ -92,23 +92,24 @@ helm template todo-app charts/todo-app -n todo-prod -f envs/prod/values.yaml
 
 | 설정 | 값 | 이유 |
 |---|---|---|
-| `sourceRepos` | 이 저장소만 | 다른 저장소의 매니페스트가 섞여 배포되는 것을 막음 |
+| `sourceRepos` | `todo-lab-config_kustomize` · `todo-lab-config_helm` 두 저장소만 | 그 밖의 저장소 매니페스트가 섞여 배포되는 것을 막음. `_kustomize` 도 허용하는 이유는 config-switch 전환 중 이전 저장소 앱을 정리하기 위해 |
 | `destinations` | 같은 클러스터의 `todo-*` 네임스페이스만 | `kube-system` · `argocd` 등을 건드리지 못하게 |
 | `clusterResourceWhitelist` | Namespace 만 | `CreateNamespace=true` 에 필요한 최소한 |
 | `namespaceResourceWhitelist` | Deployment · Service · ServiceAccount · batch/Job | 그 외(Secret · Ingress 등)가 들어오면 Sync 거부 → 필요하면 여기에 추가. ServiceAccount · Job 은 5절의 PostSync Hook 용 |
-| `syncWindows` | `todo-prod` 는 평일 10:00 KST 부터 8시간만 허용, `manualSync: true` | 운영 배포 시간 통제. 창 밖이어도 사람의 수동 Sync 는 허용 |
+| `syncWindows` | `todo-*-prod`(`todo-helm-prod`) 는 평일 10:00 KST 부터 8시간만 허용, `manualSync: true` | 운영 배포 시간 통제. 창 밖이어도 사람의 수동 Sync 는 허용 |
 
 **`applicationset.yaml` — ApplicationSet `todo-helm` (Application 3개를 찍어내는 틀)**
 
-- `list` generator 의 `env: dev · stg · prod` 마다 Application `todo-{{.env}}` 를 만듭니다.
+- `list` generator 의 `env: dev · stg · prod` 마다 Application `todo-helm-{{.env}}` 를 만듭니다 (`todo-helm-dev` · `-stg` · `-prod`).
   - source: 이 저장소 `main` 의 Helm 차트 `charts/todo-app` + `helm.valueFiles: ../../envs/{{.env}}/values.yaml`
-  - `helm.releaseName: todo-app` — 기본값(Application 이름 `todo-dev` 등) 대신 고정
+  - `helm.releaseName: todo-app` — 기본값(Application 이름 `todo-helm-dev` 등) 대신 고정
   - destination: 네임스페이스 `todo-{{.env}}`
 - 세 Application 을 따로 쓰면 오타 · 설정 차이가 생기기 쉬워, 하나의 템플릿으로 통일했습니다. 환경을 추가할 때는 `elements` 에 한 줄 + `envs/<env>/values.yaml` 하나면 됩니다.
-- `templatePatch` 로 **`auto: true` 인 dev · stg 에만** `automated` (prune · selfHeal) 를 붙입니다.
+- `templatePatch` 로 **`auto: true` 인 dev 에만** `automated` (prune · selfHeal) 를 붙입니다. stg 가 자동이면 Sync 즉시 PostSync Hook(5절)이 dev 를 지우므로 stg · prod 는 수동입니다.
   - `prune` — Git 에서 지운 리소스를 클러스터에서도 삭제
   - `selfHeal` — 누가 `kubectl edit` 로 바꿔도 Git 상태로 되돌림 (drift 방지)
-  - prod 는 automated 가 없어 머지돼도 **OutOfSync 로 대기** → 사람이 Sync (승인 단계)
+  - stg · prod 는 automated 가 없어 머지돼도 **OutOfSync 로 대기** → 사람이 Sync (승인 단계)
+- `finalizers: resources-finalizer.argocd.argoproj.io` — Application 이 삭제되면 배포한 Deployment · Service 까지 삭제 (Hook · config-switch 가 앱을 지울 때 필요)
 - `CreateNamespace=true` — 네임스페이스를 미리 만들 필요 없음
 - `retry` 2회 — 계속 실패하면 phase `Failed` → `notifications-cm.yaml` 의 알림 트리거
 
@@ -116,6 +117,7 @@ helm template todo-app charts/todo-app -n todo-prod -f envs/prod/values.yaml
 
 - `argocd/` 폴더 자체를 Application `todo-root` 로 등록합니다. 이후 `project.yaml` · `applicationset.yaml` 수정도 **PR 머지만으로** 반영됩니다 (`kubectl apply` 불필요).
 - `project: default` 를 씁니다 — `todo` 프로젝트를 만드는 앱이 `todo` 프로젝트 안에 있을 수 없기 때문입니다. `prune: false` 로 실수로 파일을 지워도 ApplicationSet 이 통째로 사라지지 않게 했습니다.
+- **PostSync Hook(5절) · todo-lab9 의 config-switch 와 함께 쓰지 않습니다.** `selfHeal` 이 Hook 이 지운 `elements` 를 Git 상태로 되돌려 앱이 다시 생깁니다.
 
 **`notifications-cm.yaml` (선택)** — Sync 실패 시 GitHub `repository_dispatch` (`argocd-sync-failed`) 이벤트를 보냅니다. `argocd-notifications-secret` 에 `github-token` 을 넣어야 동작합니다.
 
@@ -194,13 +196,13 @@ kubectl -n argocd label secret repo-todo-lab-config-helm argocd.argoproj.io/secr
 이 저장소를 clone 한 폴더에서:
 
 ```bash
-kubectl apply -f argocd/project.yaml -f argocd/applicationset.yaml
-# 또는 App of Apps 하나만:  kubectl apply -f argocd/root-app.yaml
+kubectl apply -f argocd/env-cleanup-rbac.yaml -f argocd/project.yaml -f argocd/applicationset.yaml   # RBAC · Project 먼저 (5절)
+# config-switch 를 쓰면 대신:  kubectl apply -f <todo-lab9>/argocd/config-switch.yaml
 
 argocd app list
-# todo-dev   Synced  Healthy  Auto-Prune
-# todo-stg   Synced  Healthy  Auto-Prune
-# todo-prod  OutOfSync Missing Manual       ← prod 는 사람이 Sync 할 때까지 대기
+# todo-helm-dev   Synced     Healthy  Auto-Prune   ← dev 만 자동 Sync
+# todo-helm-stg   OutOfSync  Missing  Manual
+# todo-helm-prod  OutOfSync  Missing  Manual       ← stg · prod 는 사람이 Sync 할 때까지 대기
 ```
 
 `argocd app get todo-helm-dev` · `kubectl get deploy,pods,svc -n todo-dev` 로 이미지 · 상태를 확인합니다.
@@ -232,7 +234,7 @@ GitHub Actions 는 **클러스터에 직접 배포하지 않습니다.** 하는 
       ▼
  ⑤ Argo CD (GKE 안)   3분마다 main 을 Pull (또는 Refresh)
       charts/todo-app + envs/dev 렌더링 결과 ≠ 클러스터 상태 → OutOfSync
-      todo-dev 는 automated → 자동 Sync → 새 ReplicaSet → 노드가 ghcr 에서 이미지 pull
+      todo-helm-dev 는 automated → 자동 Sync → 새 ReplicaSet → 노드가 ghcr 에서 이미지 pull
       readiness probe 통과 → Synced · Healthy
 ```
 
@@ -254,12 +256,12 @@ GitHub Actions 는 **클러스터에 직접 배포하지 않습니다.** 하는 
 # stg
 gh workflow run ci-build-promote-publish.yml -R cstpeace0191/todo-lab9 --ref main \
   -f target_env=stg -f image_tag=<dev 에서 검증한 SHA>
-# → check-inputs · promote 만 실행 (빌드 · publish 는 skipped) → PR "promote(stg)" → 머지 → todo-stg 자동 Sync
+# → check-inputs · promote 만 실행 (빌드 · publish 는 skipped) → PR "promote(stg)" → 머지 → argocd app sync todo-helm-stg (수동, 성공하면 Hook 이 dev 삭제)
 
 # prod
 gh workflow run ci-build-promote-publish.yml -R cstpeace0191/todo-lab9 --ref main \
   -f target_env=prod -f image_tag=<같은 SHA>
-# → PR "promote(prod)" → 머지 → todo-prod 는 OutOfSync 로 대기
+# → PR "promote(prod)" → 머지 → todo-helm-prod 는 OutOfSync 로 대기 (Sync 성공 시 Hook 이 dev · stg 삭제)
 argocd app sync todo-helm-prod      # 사람이 승인 = Sync (평일 10~18시 KST 창, manualSync 허용)
 argocd app wait todo-helm-prod --health --timeout 300
 ```
@@ -276,6 +278,8 @@ GUI: todo-lab9 → Actions → **CI · Publish · Promote** → **Run workflow**
 | stg | #5 (workflow_dispatch run 46559582712) | 자동 Sync | port-forward → `/api/greeting` OK |
 | prod | #6 (workflow_dispatch run 46569594736) | `argocd app sync todo-prod` | `http://34.64.252.42/api/greeting` OK |
 
+> 이 표는 당시 구성(ApplicationSet `todo`, 앱 `todo-dev/stg/prod`, dev · stg 자동 Sync) 기준의 기록입니다. 지금은 앱 이름이 `todo-helm-<env>` 이고 stg 도 수동 Sync 입니다.
+
 세 환경 모두 `ghcr.io/cstpeace0191/todo-lab:8c4095e3f08b7ebb0e39ab75675a0740bc0c0a42` — Synced · Healthy.
 
 > prod 의 LoadBalancer 는 **HTTP(80) 만** 엽니다. 브라우저가 `https://` 로 자동 전환하면 "This site can't be reached" 가 나므로 `http://<EXTERNAL-IP>` 로 직접 입력합니다.
@@ -291,7 +295,7 @@ curl http://localhost:8082/api/greeting
 ```
 
 - **롤백**: 해당 승격 PR 의 머지 커밋을 `git revert` (GitHub PR 화면의 **Revert** 버튼) → 머지 → Argo CD 가 이전 SHA 로 Sync (prod 는 다시 수동 Sync).
-- 클러스터에서 `kubectl set image` 같은 직접 수정은 dev · stg 에서 `selfHeal` 로 되돌려집니다. 변경은 항상 이 저장소의 PR 로 합니다.
+- 클러스터에서 `kubectl set image` 같은 직접 수정은 dev 에서 `selfHeal` 로 되돌려지고, stg · prod 는 OutOfSync 로 표시됩니다. 변경은 항상 이 저장소의 PR 로 합니다.
 
 ### 3-5. 필요한 자격 증명 정리
 
@@ -404,7 +408,7 @@ Job 은 argocd 네임스페이스의 리소스를 고쳐야 해서 권한이 필
 
 - 이 권한은 ServiceAccount `env-cleanup` (todo-stg · todo-prod 네임스페이스)에만 바인딩됩니다.
 - AppProject 의 destination 이 `todo-*` 로 제한돼 있어 argocd 네임스페이스 리소스는 차트에 넣을 수 없습니다. 그래서 Role · RoleBinding 은 `argocd/` 폴더에서 관리합니다.
-- **그래도 `envs/stg` · `envs/prod` 와 차트 템플릿을 수정할 수 있는 사람은 Job 을 통해 ApplicationSet 을 patch 할 수 있습니다.** 이 파일들의 변경은 PR 리뷰 · 승인 대상으로 취급하세요. (`todo-prod` 는 삭제 대상이 아니라서 Application `todo-prod` 에는 권한이 없습니다.)
+- **그래도 `envs/stg` · `envs/prod` 와 차트 템플릿을 수정할 수 있는 사람은 Job 을 통해 ApplicationSet 을 patch 할 수 있습니다.** 이 파일들의 변경은 PR 리뷰 · 승인 대상으로 취급하세요. (prod 는 삭제 대상이 아니라서 Application `todo-helm-prod` 에는 권한이 없습니다.)
 
 ### 5-5. 적용 순서 (순서가 중요합니다)
 
@@ -547,7 +551,7 @@ git rev-parse --short HEAD ; git rev-parse --short origin/main ; git status --sh
 yq '.spec.generators[0].list.elements[].auto = false' argocd/applicationset.yaml > applicationset-manual.yaml
 ```
 
-- 저장소 파일은 dev · stg 가 `auto: true` 입니다. 그대로 apply 하면 `todo-stg` 가 **자동 Sync** 되고, 그 순간 PostSync Hook(5절)이 `todo-dev` 를 삭제합니다. 그래서 클러스터에 올릴 **사본에서만** `auto: false` 로 바꿨습니다.
+- 당시 저장소 파일은 dev · stg 가 `auto: true` 였습니다 (지금은 dev 만 `true`). 그대로 apply 하면 `todo-stg` 가 **자동 Sync** 되고, 그 순간 PostSync Hook(5절)이 `todo-dev` 를 삭제합니다. 그래서 클러스터에 올릴 **사본에서만** `auto: false` 로 바꿨습니다.
 
 **③ 서버 dry-run 으로 사전 검증 (아무것도 변경하지 않음)**
 
