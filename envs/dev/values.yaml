@@ -1,4 +1,4 @@
 # todo-dev — 차트 기본값(charts/todo-app/values.yaml)과의 차이만 적는다
 environment: dev
 image:
-  tag: "1e49ad26b3dcc73839ad80ea9fe4c779baae49f8" # 승격 PR 이 커밋 SHA 로 교체 (이 한 줄만 바뀜)
+  tag: "d850849cdc7890bf2af6cb8f673c6743d1d19c8b" # 승격 PR 이 커밋 SHA 로 교체 (이 한 줄만 바뀜)
