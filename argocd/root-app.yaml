@@ -7,7 +7,7 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: https://github.com/cstpeace0191/todo-lab-config_helm.git
+    repoURL: https://github.com/OnlyDev321/todo-lab-config_helm.git
     targetRevision: main
     path: argocd
     directory:

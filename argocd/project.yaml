@@ -6,8 +6,7 @@ metadata:
 spec:
   description: getting-started-todo-app-fastapi-claude (dev · stg · prod)
   sourceRepos:
-    - https://github.com/cstpeace0191/todo-lab-config_helm.git
-    - https://github.com/cstpeace0191/todo-lab-config_kustomize.git   # config 전환 중 이전 저장소 앱을 정리할 때도 허용해야 함
+    - https://github.com/OnlyDev321/todo-lab-config_helm.git
   destinations:
     - server: https://kubernetes.default.svc
       namespace: todo-*

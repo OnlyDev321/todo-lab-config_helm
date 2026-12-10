@@ -10,7 +10,7 @@ environment: ""
 
 image:
   # 태그(:xxx) 없이 이름만. App 저장소 promote job 의 env.IMAGE 와 같아야 한다
-  repository: ghcr.io/cstpeace0191/todo-lab
+  repository: ghcr.io/onlydev321/todo-gemini-agent-workflow
   # 반드시 커밋 SHA. envs/<env>/values.yaml 에서 덮어쓴다 (비어 있으면 렌더링 실패)
   tag: ""
   pullPolicy: IfNotPresent
@@ -34,7 +34,8 @@ containerPort: 3000
 
 env:
   SQLITE_DB_LOCATION: /data/todo.db     # POSTGRES_HOST 가 없으면 SQLite 사용
-  AI_CLASSIFY_ENABLED: "false"          # ANTHROPIC_API_KEY Secret 을 연결하기 전까지 Claude 분류 끔
+  AI_CLASSIFY_ENABLED: "false"
+  HOME: /tmp                            # readOnlyRootFilesystem 환경에서 캐시 쓰기 허용          # ANTHROPIC_API_KEY Secret 을 연결하기 전까지 Claude 분류 끔
 
 probe:
   path: /api/greeting
@@ -44,7 +45,7 @@ resources:
     cpu: 50m
     memory: 128Mi
   limits:
-    memory: 256Mi
+    memory: 512Mi
 
 podSecurityContext:
   runAsNonRoot: true

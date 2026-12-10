@@ -31,7 +31,7 @@ spec:
     spec:
       project: todo
       source:
-        repoURL: https://github.com/cstpeace0191/todo-lab-config_helm.git
+        repoURL: https://github.com/OnlyDev321/todo-lab-config_helm.git
         targetRevision: main
         path: charts/todo-app            # Helm 차트 (Argo CD 가 helm template 으로 렌더링)
         helm:
